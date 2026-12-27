@@ -82,7 +82,7 @@ void AParcoursHUD::DrawHUD()
 			TEXT("Leertaste springen   gedrueckt halten: flanken, greifen, hochziehen"),
 			TEXT("Strg kurz vor der Landung: abrollen (ab 2,5 m noetig)"),
 			TEXT("Haengen: W hoch   A/D hangeln   S+Leertaste abstossen   Strg loslassen"),
-			TEXT("R Neustart   H Anzeige aus   Bild auf/ab Maustempo") };
+			TEXT("R Neustart   H Anzeige aus   Bild auf/ab Maustempo   P Spiegelung wechseln") };
 		for (int32 I = 0; I < 5; ++I)
 		{
 			DrawText(FString(Lines[I]), White, 48.0f * S, Canvas->ClipY - (202.0f - 32.0f * I) * S, nullptr, 1.3f * S);

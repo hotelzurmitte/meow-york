@@ -2,6 +2,7 @@
 //   ./vorschau test                 -> Protokoll und Pruefungen
 //   ./vorschau video w h fps        -> rohe rgb24-Bilder auf stdout
 #include "../../Source/Parcours/ParcoursCore.h"
+#include "../../Source/Parcours/ParcoursDust.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -118,6 +119,11 @@ static void bot(Sim& s, double t) {
 
 // Vorfuehrung der Landungen: 0 = Rolle aus 3.5 m, 1 = harte Landung aus 3.5 m, 2 = 2 m ohne Rolle
 static void fallBot(Sim& s, double t, int kind) {
+	if (kind == 5) { // durch die Lichthalle
+		FInputState& I = s.In; if (t <= 0) { s = Sim(); s.Bd.Feet = V3(5480, -1650, 0); I.Pitch = -4; } double sp = s.Bd.Velocity.Size(); bool was = I.bJumpHeld;
+		bool gap = s.Bd.bGrounded && s.Bd.Feet.Z > 60 && !s.W.Ray(s.Bd.Feet + V3(45, 0, 20), s.Bd.Feet + V3(45, 0, -60)).bHit; bool want = (s.Bd.bGrounded && s.obstacleAhead(60 + sp * .26)) || gap || (was && s.M.State != EState::Ground);
+		I.Forward = 1; I.MoveDir = V3(1, 0, 0); I.bJumpPressed = want && !was; I.bJumpHeld = want; I.Yaw = 9 * std::sin(t * 1.1); return;
+	}
 	if (kind >= 3) { // 3 = Wand im Lauf, 4 = Wand im Sprung
 		FInputState& I = s.In; if (t <= 0) { s = Sim(); s.Bd.Feet = V3(2250, -2000, 0); I.Pitch = -6; } bool j = kind == 4 && s.Bd.Feet.X > 2720 && t < 2.2; bool go = t < 1.9;
 		I.Forward = go; I.MoveDir = V3(go, 0, 0); I.bJumpPressed = j && !I.bJumpHeld; I.bJumpHeld = j; return;
@@ -200,6 +206,8 @@ static void render(const Sim& s, Img& im, double fovH, int frame, bool outside) 
 	for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) { size_t o = (y * im.w + x) * 3; im.px[o] = a[(y * im.w + std::min(x + off, im.w - 1)) * 3]; im.px[o + 1] = a[o + 1]; im.px[o + 2] = a[(y * im.w + std::max(x - off, 0)) * 3 + 2]; }
 }
 
+#include "bild.h"
+
 int main(int ac, char** av) {
 	std::string mode = ac > 1 ? av[1] : "test"; const double dt = 1 / 120.0; int bad = 0;
 	auto check = [&](bool ok, const char* what) { printf("%s  %s\n", ok ? "OK    " : "FEHLER", what); bad += !ok; };
@@ -249,6 +257,13 @@ int main(int ac, char** av) {
 			snprintf(b, 140, "Fall %.1f m %-13s -> %s%s, Schwere %.2f, Kamera max %.0f", HT[i] / 100, k == 0 ? "ohne Strg" : k == 1 ? "mit Strg" : "Strg zu frueh", roll ? "Rolle" : "keine Rolle", hurt > 0 ? ", harte Landung" : "", hurt, cam); check(ok, b);
 		}
 		printf("%d Fehler\n", bad); return bad != 0;
+	}
+	if (mode == "bild") { // vorschau bild w h fps art sekunden ab teilbilder [aussen]
+		int w = atoi(av[2]), h = atoi(av[3]), fps = atoi(av[4]), kind = atoi(av[5]); double len = atof(av[6]), from = atof(av[7]); int subs = atoi(av[8]); Sim s; FDust dust; Bild B(s.W); B.outside = ac > 9; std::vector<uint8_t> px; int per = subs * 5 / 3, n = 0; const double d2 = 1.0 / (fps * per); // Belichtung ueber 60 % des Bildes
+		for (int fr = 0; fr < len * fps; fr++) { std::vector<F3> acc(w * h); int step = getenv("STEP") ? atoi(getenv("STEP")) : 1; bool on = fr / (double)fps >= from && fr % step == 0; int done = 0;
+			for (int k = 0; k < per; k++, n++) { fallBot(s, n * d2, kind); s.step(d2); dust.Update(d2, s.M, s.Rig, s.Bd, s.W); if (on && k >= per * 2 / 5) { B.sub(s, dust, acc, w, h, B.outside ? 75 : 128, fr * 16 + done); done++; } }
+			if (on) { B.out(acc, done, s.Rig.View, px, w, h, fr); fwrite(px.data(), 1, px.size(), stdout); } }
+		return 0;
 	}
 	if (mode == "fall") { // vorschau fall w h fps art sekunden [aussen]
 		int w = atoi(av[2]), h = atoi(av[3]), fps = atoi(av[4]), kind = atoi(av[5]); double len = atof(av[6]); Sim s; Img im{w, h, {}}; int sub = 120 / fps, n = 0;

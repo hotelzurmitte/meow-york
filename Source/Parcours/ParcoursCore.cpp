@@ -699,7 +699,16 @@ namespace ParcoursCore
 
 		// --- Schrittzyklus
 		const double Cadence = (1.05 + 0.65 * Speed01) * (1.0 - 0.12 * Motor.Limp); // Video: 1.2 bis 1.5 Doppelschritte pro Sekunde
-		if (bGround && Speed > 20.0) { Phase += 2.0 * Pi * Cadence * Dt; }
+		StepFoot = -1;
+		if (bGround && Speed > 20.0)
+		{
+			const double Before = Phase / (2.0 * Pi);
+			Phase += 2.0 * Pi * Cadence * Dt;
+			const double After = Phase / (2.0 * Pi);
+			if (static_cast<int32>(After) != static_cast<int32>(Before)) { StepFoot = 0; }
+			else if (static_cast<int32>(After + 0.5) != static_cast<int32>(Before + 0.5)) { StepFoot = 1; }
+			if (StepFoot >= 0) { StepPoint = Root + SafeDir(FlatVel, F) * (40.0 * Speed01) + R * (StepFoot == 0 ? -9.0 : 9.0); }
+		}
 		else if (!bGround) { Phase += 2.0 * Pi * 0.45 * Dt; }
 
 		// --- Landung: gefederter Koerper statt festem Clip
@@ -877,6 +886,8 @@ namespace ParcoursCore
 				ContactPoint[I] = Mix(ContactPoint[I], Point, Kp);
 				ContactDir[I] = SafeDir(Mix(ContactDir[I], Dir, Kp), Dir);
 			}
+			bTouch[I] = bHold && ContactRamp[I] <= 0.0;
+			TouchPoint[I] = Point;
 			// gleichmaessige Rampe, weich ueberblendet: zugreifen in 0.13 s, loslassen in 0.24 s
 			ContactRamp[I] = Clamp01(ContactRamp[I] + (bHold ? Dt / 0.13 : -Dt / 0.24));
 			Contact[I] = Smooth(0.0, 1.0, ContactRamp[I]);
@@ -1189,6 +1200,9 @@ namespace ParcoursCore
 		}
 	}
 
+	FVector WetCenter() { return FVector(7000.0, -1650.0, 1.0); }
+	FVector WetSize() { return FVector(2200.0, 1240.0, 2.0); }
+
 	FVector CourseStart() { return FVector(0.0, 0.0, 2.0); }
 
 	void BuildCourse(TArray<FBlock>& Out)
@@ -1235,6 +1249,27 @@ namespace ParcoursCore
 		}
 		AddFence(Out, 6700.0, 1000.0, 1600.0, 180.0);
 		AddFence(Out, 7400.0, 1000.0, 1600.0, 240.0);
+
+		// ---- Lichthalle: Dach mit Schlitzen, offene Seite nach rechts, nasser Boden
+		{
+			const FVector C = WetCenter(), S = WetSize();
+			Add(Out, ESurface::Wet, C.X - S.X * 0.5, C.X + S.X * 0.5, C.Y - S.Y * 0.5, C.Y + S.Y * 0.5, 0.0, 2.0);
+			Add(Out, ESurface::Box, 5880.0, 8120.0, -2310.0, -2270.0, 0.0, 520.0);
+			for (int32 I = 0; I < 8; ++I) // Pfeiler
+			{
+				const double X = 5900.0 + I * 314.0;
+				Add(Out, ESurface::Box, X - 20.0, X + 20.0, -1030.0, -990.0, 0.0, 520.0);
+			}
+			Add(Out, ESurface::Box, 5880.0, 8120.0, -1035.0, -985.0, 440.0, 520.0);
+			for (int32 I = 0; I < 14; ++I) // Dachplatten mit Luecken
+			{
+				const double X = 5880.0 + I * 160.0;
+				Add(Out, ESurface::Stairs, X, X + 112.0, -2310.0, -985.0, 520.0, 540.0);
+			}
+			AddRail(Out, true, 6420.0, -1900.0, -1400.0, 2.0, 95.0);
+			Add(Out, ESurface::Box, 6900.0, 7200.0, -1950.0, -1350.0, 0.0, 120.0);
+			Add(Out, ESurface::Box, 7520.0, 7820.0, -1950.0, -1350.0, 0.0, 230.0);
+		}
 
 		// ---- Prallwand: zu hoch zum Greifen
 		Add(Out, ESurface::Stairs, 3000.0, 3060.0, -2300.0, -1700.0, 0.0, 450.0);

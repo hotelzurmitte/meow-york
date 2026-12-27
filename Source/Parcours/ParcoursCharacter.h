@@ -5,9 +5,11 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "ParcoursCore.h"
+#include "ParcoursDust.h"
 #include "ParcoursCharacter.generated.h"
 
 class UCameraComponent;
+class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UStaticMesh;
 class UStaticMeshComponent;
@@ -42,6 +44,21 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Parcours")
 	bool bPainEffects = true;
 
+	/** Staub, Dreck und Schwebeteilchen. 0 = aus. */
+	UPROPERTY(EditAnywhere, Category = "Parcours")
+	float DustAmount = 1.0f;
+
+	/** Bewegungsunschaerfe im Stand und bei vollem Tempo. */
+	UPROPERTY(EditAnywhere, Category = "Parcours")
+	float MotionBlurSlow = 0.35f;
+
+	UPROPERTY(EditAnywhere, Category = "Parcours")
+	float MotionBlurFast = 1.0f;
+
+	/** Zusaetzliches Sichtfeld bei vollem Tempo, in Grad. */
+	UPROPERTY(EditAnywhere, Category = "Parcours")
+	float SpeedFieldOfView = 7.0f;
+
 	/** Schaden der letzten harten Landung (0..100). Vorbereitet, noch ohne Lebenspunkte. */
 	float GetLastDamage() const { return LastDamage; }
 
@@ -56,6 +73,8 @@ private:
 	void ApplyCommand(const ParcoursCore::FOutput& Out, float DeltaSeconds);
 	void UpdateScreenEffects();
 	void DrawBody();
+	void DrawDust();
+	void TogglePlanarReflection();
 	void ResetToStart();
 	FVector GetFeet() const;
 	void SetFeet(const FVector& Feet);
@@ -75,11 +94,21 @@ private:
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> BaseMaterial;
 
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PlaneMesh;
+
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> PartComponents;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> DustMesh; // Staub und Schwebeteilchen
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> DirtMesh;
+
 	ParcoursCore::FMotor Motor;
 	ParcoursCore::FRig Rig;
+	ParcoursCore::FDust Dust;
 	ParcoursCore::FInputState InputNow;
 	ParcoursCore::FBodyState BodyState;
 
@@ -88,5 +117,7 @@ private:
 	double LookYaw = 0.0;
 	double LookPitch = 0.0;
 	bool bKinematic = false;
+	bool bDustReady = false;
+	float SpeedLook = 0.0f; // 0..1, geglaettetes Tempo fuer Unschaerfe und Sichtfeld
 	float LastDamage = 0.0f;
 };

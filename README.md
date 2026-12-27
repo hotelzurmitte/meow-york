@@ -1,13 +1,14 @@
 # Parcours
 
-First-Person-Parcours in Unreal Engine 5 (C++), Testumgebung ohne Texturen. Kamera wie eine GoPro am Kopf, Look wie eine Bodycam.
+First-Person-Parcours in Unreal Engine 5 (C++), Testumgebung aus einfachen Formen mit echten Materialien und Licht. Kamera wie eine GoPro am Kopf, Look wie eine Bodycam.
 
 ## Starten (Windows)
 
 1. Unreal Engine 5.8 über den Epic Games Launcher installieren.
 2. Visual Studio installieren, dabei „Spieleentwicklung mit C++“ anhaken.
 3. `Parcours.uproject` doppelklicken. Die Frage, ob fehlende Module gebaut werden sollen, mit **Ja** beantworten. Das dauert beim ersten Mal einige Minuten.
-4. Im Editor auf **Play** drücken. Die Map ist vorher leer und schwarz: Das Testlevel baut sich beim Start selbst auf.
+4. Warten, bis das Fenster „Alle Materialien sind angelegt“ erscheint. Das Projekt baut Texturen und Materialien beim ersten Öffnen selbst.
+5. Im Editor auf **Play** drücken. Die Map ist vorher leer und schwarz: Das Testlevel baut sich beim Start selbst auf.
 
 Andere UE5-Version: Rechtsklick auf `Parcours.uproject` → „Switch Unreal Engine version“.
 
@@ -26,6 +27,7 @@ Level im Editor sehen: neue leere Map anlegen und die Klasse `ParcoursCourse` hi
 | Umschalt | gehen |
 | R / H | Neustart / Anzeige aus |
 | Bild auf, Bild ab | Maustempo |
+| P | Spiegelung wechseln: Lumen oder Planar Reflection |
 
 Gamepad: linker und rechter Stick, A springen, B loslassen und abrollen.
 
@@ -51,6 +53,26 @@ Wer schnell gegen eine Wand läuft oder springt, prallt ab: Die Hände fangen de
 
 Zum Testen gibt es im Level die Fallstufen (1 bis 5 m). Ab den dunklen Stufen muss gerollt werden. Alle Werte stehen in `FTuning`.
 
+## Grafik
+
+| Effekt | Wo eingestellt |
+|---|---|
+| Procedural Noise | Material `M_Beton`: Flecken, Verfärbung, Pfützenform. Parameter `Schmutz`, `Naesse` |
+| Normal, Roughness, Ambient Occlusion | `SourceArt/T_*_N.png` und `T_*_ORM.png` (R = AO, G = Rauheit, B = Metall) |
+| HDRI-Himmel | `SourceArt/HDRI_Himmel.hdr`, eigenes HDRI möglich (gleicher Name) |
+| Weiche Schatten | `LightSourceAngle` an der Sonne in `ParcoursCourse.cpp` |
+| Spiegelung nasser Flächen | Lichthalle links hinten. Taste P wechselt Lumen und Planar Reflection |
+| Subsurface Scattering | Material `M_Haut`, Parameter `Streuung` |
+| Staub, Dreck, Schwebeteilchen | `ParcoursDust.*`, Stärke `DustAmount` |
+| Volumetrisches Licht | Dunst in `ParcoursCourse.cpp` (`VolumetricFog…`) |
+| Bewegungsunschärfe | `MotionBlurSlow`, `MotionBlurFast`, dazu `SpeedFieldOfView` |
+
+**Planar Reflection und Lumen:** In UE 5.8 werden Planar Reflections nicht gezeichnet, solange Lumen läuft. Mit P schaltet das Spiel deshalb für den Planar-Modus auf Screen-Space-Licht um. Standard ist Lumen.
+
+**Materialien neu bauen:** Ordner `Content/Parcours` löschen, Editor neu starten. **Alles einfarbig:** Konsole `parcours.Grafik 0`, dann Play neu starten.
+
+Die Texturen und der Himmel sind selbst berechnet (`Tools/Texturen/erzeugen.py`), keine fremden Vorlagen.
+
 ## Was wo steht
 
 | Datei | Inhalt |
@@ -58,6 +80,8 @@ Zum Testen gibt es im Level die Fallstufen (1 bis 5 m). Ab den dunklen Stufen mu
 | `Source/Parcours/ParcoursCore.*` | Bewegung, Körperpose, Kamera, Levelaufbau. Oben in der `.h` stehen die Stellschrauben (`FTuning`) |
 | `ParcoursCharacter.*` | Spielfigur, Eingabe, Bodycam-Effekte |
 | `ParcoursCourse.*` | baut das Level und das Licht |
+| `ParcoursDust.*` | Staub und Dreck |
+| `ParcoursLook.*`, `Content/Python/init_unreal.py` | Materialien laden und anlegen |
 | `ParcoursGameMode.*` | Spielstart und Einblendung |
 | `Tools/Vorschau` | Testlauf ohne Unreal: `bauen.sh` lässt einen Bot die Strecke ablaufen |
 

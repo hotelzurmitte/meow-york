@@ -11,6 +11,7 @@ class UMaterialInterface;
 class USkyAtmosphereComponent;
 class USkyLightComponent;
 class UStaticMesh;
+class UStaticMeshComponent;
 
 UCLASS()
 class PARCOURS_API AParcoursCourse : public AActor
@@ -24,6 +25,10 @@ public:
 
 	/** Startpunkt (Fuesse) in Weltkoordinaten */
 	FVector GetStart() const;
+
+	/** Wechselt die Spiegelung nasser Flaechen: Lumen (mit Lumen-Licht) oder Planar Reflection (ohne Lumen, in UE 5.8 noetig). */
+	void SetPlanarReflection(bool bEnable);
+	bool IsPlanarReflection() const { return PlanarActor != nullptr; }
 
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Parcours")
@@ -40,6 +45,15 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Parcours")
 	TObjectPtr<UExponentialHeightFogComponent> Fog;
+
+	/** Kuppel mit dem HDRI-Himmel, nur sichtbar, wenn das Himmelsmaterial vorhanden ist */
+	UPROPERTY(VisibleAnywhere, Category = "Parcours")
+	TObjectPtr<UStaticMeshComponent> SkyDome;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> PlanarActor;
+
+	void ApplySky();
 
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> CubeMesh;

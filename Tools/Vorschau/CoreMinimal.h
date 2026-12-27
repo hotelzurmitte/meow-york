@@ -3,7 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-typedef int32_t int32; typedef uint8_t uint8;
+typedef int32_t int32; typedef uint8_t uint8; typedef uint32_t uint32;
 struct FVector {
 	double X, Y, Z;
 	FVector() : X(0), Y(0), Z(0) {}

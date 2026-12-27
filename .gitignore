@@ -7,3 +7,6 @@ Saved/
 *.sln
 *.slnx
 *.VC.db
+__pycache__/
+# legt Content/Python/init_unreal.py beim ersten Start an
+Content/Parcours/

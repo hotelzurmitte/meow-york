@@ -192,6 +192,12 @@ namespace ParcoursCore
 		TArray<FPart> Parts;      // Anzahl und Reihenfolge bleiben konstant
 		FView View;
 
+		// Ereignisse dieses Bildes, fuer Staub und spaeter Geraeusche
+		int32 StepFoot = -1; // 0 links, 1 rechts
+		FVector StepPoint = FVector::ZeroVector;
+		bool bTouch[2] = {false, false};
+		FVector TouchPoint[2] = {FVector::ZeroVector, FVector::ZeroVector};
+
 		void Update(double Dt, const FMotor& Motor, const FInputState& In, const FBodyState& Body, const IQuery* World = nullptr);
 		void Reset() { bInit = false; }
 
@@ -213,7 +219,7 @@ namespace ParcoursCore
 	};
 
 	// ---------------------------------------------------------------- Testlevel
-	enum class ESurface : uint8 { Ground, Box, Stairs, Fence, Rail };
+	enum class ESurface : uint8 { Ground, Box, Stairs, Fence, Rail, Wet };
 
 	struct FBlock
 	{
@@ -225,4 +231,8 @@ namespace ParcoursCore
 
 	void BuildCourse(TArray<FBlock>& Out);
 	FVector CourseStart();
+
+	// Nasse Flaeche in der Lichthalle: Mitte und Groesse, fuer die Planar Reflection
+	FVector WetCenter();
+	FVector WetSize();
 }

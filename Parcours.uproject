@@ -2,12 +2,16 @@
 	"FileVersion": 3,
 	"EngineAssociation": "5.8",
 	"Category": "",
-	"Description": "First-Person-Parcours, Testumgebung ohne Texturen",
+	"Description": "First-Person-Parcours, Testumgebung",
 	"Modules": [
 		{
 			"Name": "Parcours",
 			"Type": "Runtime",
 			"LoadingPhase": "Default"
 		}
+	],
+	"Plugins": [
+		{ "Name": "PythonScriptPlugin", "Enabled": true },
+		{ "Name": "EditorScriptingUtilities", "Enabled": true }
 	]
 }

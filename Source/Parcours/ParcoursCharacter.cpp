@@ -4,16 +4,20 @@
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/HitResult.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "ParcoursCourse.h"
+#include "ParcoursLook.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -84,6 +88,8 @@ AParcoursCharacter::AParcoursCharacter()
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Material(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	CylinderMesh = Cylinder.Object;
 	SphereMesh = Sphere.Object;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Plane(TEXT("/Engine/BasicShapes/Plane.Plane"));
+	PlaneMesh = Plane.Object;
 	CubeMesh = Cube.Object;
 	BaseMaterial = Material.Object;
 }
@@ -102,7 +108,13 @@ void AParcoursCharacter::BeginPlay()
 	P.bOverride_MotionBlurAmount = true;
 	P.MotionBlurAmount = 0.75f;
 	P.bOverride_MotionBlurMax = true;
-	P.MotionBlurMax = 6.0f;
+	P.MotionBlurMax = 8.0f;
+	P.bOverride_MotionBlurTargetFPS = true;
+	P.MotionBlurTargetFPS = 30; // Belichtung wie bei einer Kamera mit 30 Bildern
+	P.bOverride_AmbientOcclusionIntensity = true; // wirkt, wenn Lumen aus ist; mit Lumen steckt sie im Licht
+	P.AmbientOcclusionIntensity = 0.8f;
+	P.bOverride_AmbientOcclusionRadius = true;
+	P.AmbientOcclusionRadius = 90.0f;
 	P.bOverride_VignetteIntensity = true;
 	P.VignetteIntensity = 0.85f;
 	P.bOverride_SceneFringeIntensity = true;
@@ -143,6 +155,10 @@ void AParcoursCharacter::UpdateScreenEffects()
 	P.ColorSaturation = FVector4(Saturation, Saturation, Saturation, 1.0);
 	P.SceneFringeIntensity = 1.6f + 14.0f * Split;
 	P.VignetteIntensity = 0.85f + 0.6f * Pain;
+
+	// Geschwindigkeitsgefuehl: mehr Bewegungsunschaerfe und etwas weiteres Bild bei Tempo und im Fall
+	P.MotionBlurAmount = FMath::Lerp(MotionBlurSlow, MotionBlurFast, SpeedLook);
+	Camera->SetFieldOfView(FieldOfView + SpeedFieldOfView * SpeedLook);
 
 	// Unschaerfe ueber die Tiefenschaerfe: Fokus direkt vor der Linse, Blende oeffnet sich mit dem Schmerz.
 	const float Blur = Pain * Pain;
@@ -217,6 +233,7 @@ void AParcoursCharacter::ReadInput(float DeltaSeconds)
 	InputNow.bDropPressed = Pressed(EKeys::LeftControl) || Pressed(EKeys::C) || Pressed(EKeys::Gamepad_FaceButton_Right);
 	InputNow.bWalk = Down(EKeys::LeftShift);
 
+	if (Pressed(EKeys::P)) { TogglePlanarReflection(); }
 	if (Pressed(EKeys::R) || Pressed(EKeys::Gamepad_Special_Left))
 	{
 		ResetToStart();
@@ -228,6 +245,7 @@ void AParcoursCharacter::ResetToStart()
 	bKinematic = false;
 	Motor.Reset();
 	Rig.Reset();
+	Dust.Reset();
 	LookYaw = StartYaw;
 	LookPitch = 0.0;
 	LastDamage = 0.0f;
@@ -312,8 +330,14 @@ void AParcoursCharacter::Tick(float DeltaSeconds)
 
 	Rig.CameraShake = CameraShake;
 	Rig.Update(DeltaSeconds, Motor, InputNow, BodyState, &Query);
+	const float SpeedNow = static_cast<float>(FMath::Clamp((BodyState.Velocity.Size() - 250.0) / 550.0, 0.0, 1.0));
+	SpeedLook += (SpeedNow - SpeedLook) * FMath::Clamp(DeltaSeconds * 5.0f, 0.0f, 1.0f);
+	Dust.Amount = DustAmount;
+	Dust.Update(DeltaSeconds, Motor, Rig, BodyState, Query);
+
 	UpdateScreenEffects();
 	DrawBody();
+	DrawDust();
 	Camera->SetWorldLocationAndRotation(Rig.View.Location, FRotator(Rig.View.Pitch, Rig.View.Yaw, Rig.View.Roll));
 }
 
@@ -331,10 +355,11 @@ void AParcoursCharacter::DrawBody()
 		UMaterialInstanceDynamic* Materials[4] = {};
 		for (int32 I = 0; I < 4; ++I)
 		{
-			Materials[I] = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+			UMaterialInterface* Art = ParcoursLook::Load(I == 0 ? TEXT("M_Haut") : TEXT("M_Stoff"));
+			Materials[I] = UMaterialInstanceDynamic::Create(Art ? Art : BaseMaterial.Get(), this);
 			if (Materials[I])
 			{
-				Materials[I]->SetVectorParameterValue(TEXT("Color"), Colors[I]);
+				Materials[I]->SetVectorParameterValue(TEXT("Color"), Art && I == 0 ? FLinearColor(0.72f, 0.88f, 1.0f) : Colors[I]);
 			}
 		}
 		for (const FPart& Part : Rig.Parts)
@@ -368,5 +393,93 @@ void AParcoursCharacter::DrawBody()
 			Scale.Z = Length * 0.01;
 		}
 		PartComponents[I]->SetWorldTransform(FTransform(Rotation, (Part.A + Part.B) * 0.5, Scale));
+	}
+}
+
+void AParcoursCharacter::DrawDust()
+{
+	using namespace ParcoursCore;
+
+	if (!bDustReady)
+	{
+		bDustReady = true;
+		UMaterialInterface* DustArt = ParcoursLook::Load(TEXT("M_Staub"));
+		UMaterialInterface* DirtArt = ParcoursLook::Load(TEXT("M_Dreck"));
+		const auto Make = [this](UStaticMesh* Mesh, UMaterialInterface* Material, int32 Count) -> UInstancedStaticMeshComponent*
+		{
+			if (!Mesh || !Material)
+			{
+				return nullptr;
+			}
+			UInstancedStaticMeshComponent* Component = NewObject<UInstancedStaticMeshComponent>(this);
+			Component->SetMobility(EComponentMobility::Movable);
+			Component->SetupAttachment(GetCapsuleComponent());
+			Component->SetUsingAbsoluteLocation(true);
+			Component->SetUsingAbsoluteRotation(true);
+			Component->SetUsingAbsoluteScale(true);
+			Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Component->SetCastShadow(false);
+			Component->SetStaticMesh(Mesh);
+			Component->SetMaterial(0, Material);
+			Component->NumCustomDataFloats = 2;
+			Component->RegisterComponent();
+			for (int32 I = 0; I < Count; ++I)
+			{
+				Component->AddInstance(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(0.0001, 0.0001, 0.0001)), true);
+				Component->SetCustomDataValue(I, 1, static_cast<float>(I) * 0.137f, false);
+			}
+			return Component;
+		};
+		DustMesh = Make(PlaneMesh, DustArt, FDust::NumDust + FDust::NumMote);
+		DirtMesh = Make(CubeMesh, DirtArt, FDust::NumDirt);
+	}
+	if (Dust.Grains.Num() == 0)
+	{
+		return;
+	}
+
+	const FVector Eye = Rig.View.Location;
+	const auto Place = [&Eye](UInstancedStaticMeshComponent* Component, int32 Instance, const FGrain& Grain, bool bFacing, bool bLast)
+	{
+		const double Opacity = Grain.Opacity();
+		FQuat Rotation = FQuat::Identity;
+		FVector Scale(0.0001, 0.0001, 0.0001);
+		if (Opacity > 0.003)
+		{
+			const double S = Grain.Size * 0.02;
+			Scale = FVector(S, S, S);
+			if (bFacing) // Flaeche schaut immer zur Kamera
+			{
+				Rotation = FRotationMatrix::MakeFromZ(Eye - Grain.Point).ToQuat();
+			}
+		}
+		Component->SetCustomDataValue(Instance, 0, static_cast<float>(Opacity), false);
+		Component->UpdateInstanceTransform(Instance, FTransform(Rotation, Grain.Point, Scale), true, bLast, true);
+	};
+
+	if (DustMesh)
+	{
+		constexpr int32 Total = FDust::NumDust + FDust::NumMote;
+		for (int32 I = 0; I < Total; ++I)
+		{
+			const int32 Source = I < FDust::NumDust ? I : I + FDust::NumDirt; // Kruemel ueberspringen
+			Place(DustMesh, I, Dust.Grains[Source], true, I == Total - 1);
+		}
+	}
+	if (DirtMesh)
+	{
+		for (int32 I = 0; I < FDust::NumDirt; ++I)
+		{
+			Place(DirtMesh, I, Dust.Grains[FDust::NumDust + I], false, I == FDust::NumDirt - 1);
+		}
+	}
+}
+
+void AParcoursCharacter::TogglePlanarReflection()
+{
+	for (TActorIterator<AParcoursCourse> It(GetWorld()); It; ++It)
+	{
+		It->SetPlanarReflection(!It->IsPlanarReflection());
+		break;
 	}
 }
