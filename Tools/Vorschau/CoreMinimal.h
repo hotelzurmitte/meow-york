@@ -12,6 +12,7 @@ struct FVector {
 	FVector operator-(const FVector& o) const { return {X - o.X, Y - o.Y, Z - o.Z}; }
 	FVector operator*(double s) const { return {X * s, Y * s, Z * s}; }
 	FVector operator/(double s) const { return {X / s, Y / s, Z / s}; }
+	double Size2() const { return std::sqrt(X * X + Y * Y); }
 	double Size() const { return std::sqrt(X * X + Y * Y + Z * Z); }
 	static double DotProduct(const FVector& a, const FVector& b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z; }
 	static FVector CrossProduct(const FVector& a, const FVector& b) { return {a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X}; }

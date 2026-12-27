@@ -100,7 +100,7 @@ void AParcoursCharacter::BeginPlay()
 	Camera->PostProcessBlendWeight = 1.0f;
 	FPostProcessSettings& P = Camera->PostProcessSettings;
 	P.bOverride_MotionBlurAmount = true;
-	P.MotionBlurAmount = 0.55f;
+	P.MotionBlurAmount = 0.75f;
 	P.bOverride_MotionBlurMax = true;
 	P.MotionBlurMax = 6.0f;
 	P.bOverride_VignetteIntensity = true;
@@ -130,6 +130,31 @@ void AParcoursCharacter::BeginPlay()
 			Var->Set(LensDistortion);
 			break;
 		}
+	}
+}
+
+void AParcoursCharacter::UpdateScreenEffects()
+{
+	const float Pain = bPainEffects ? static_cast<float>(Rig.View.Pain) : 0.0f;
+	const float Split = bPainEffects ? static_cast<float>(Rig.View.Split) : 0.0f;
+	FPostProcessSettings& P = Camera->PostProcessSettings;
+
+	const double Saturation = FMath::Lerp(0.88f, 0.0f, FMath::Min(Pain * 1.25f, 1.0f));
+	P.ColorSaturation = FVector4(Saturation, Saturation, Saturation, 1.0);
+	P.SceneFringeIntensity = 1.6f + 14.0f * Split;
+	P.VignetteIntensity = 0.85f + 0.6f * Pain;
+
+	// Unschaerfe ueber die Tiefenschaerfe: Fokus direkt vor der Linse, Blende oeffnet sich mit dem Schmerz.
+	const float Blur = Pain * Pain;
+	const bool bBlur = Blur > 0.01f;
+	P.bOverride_DepthOfFieldFocalDistance = bBlur;
+	P.bOverride_DepthOfFieldFstop = bBlur;
+	P.bOverride_DepthOfFieldSensorWidth = bBlur;
+	if (bBlur)
+	{
+		P.DepthOfFieldFocalDistance = 25.0f;
+		P.DepthOfFieldSensorWidth = 36.0f;
+		P.DepthOfFieldFstop = FMath::Lerp(16.0f, 0.9f, FMath::Sqrt(Blur));
 	}
 }
 
@@ -205,6 +230,7 @@ void AParcoursCharacter::ResetToStart()
 	Rig.Reset();
 	LookYaw = StartYaw;
 	LookPitch = 0.0;
+	LastDamage = 0.0f;
 	InputNow = ParcoursCore::FInputState();
 	InputNow.Yaw = LookYaw;
 	SetFeet(StartFeet);
@@ -273,10 +299,15 @@ void AParcoursCharacter::Tick(float DeltaSeconds)
 	const FUnrealQuery Query(GetWorld(), this);
 	const ParcoursCore::FOutput Out = Motor.Step(DeltaSeconds, Query, InputNow, BodyState);
 	ApplyCommand(Out, DeltaSeconds);
+	if (Out.Damage > 0.0)
+	{
+		LastDamage = static_cast<float>(Out.Damage); // hier spaeter Lebenspunkte abziehen
+	}
 	BodyState.Feet = GetFeet();
 
 	Rig.CameraShake = CameraShake;
 	Rig.Update(DeltaSeconds, Motor, InputNow, BodyState);
+	UpdateScreenEffects();
 	DrawBody();
 	Camera->SetWorldLocationAndRotation(Rig.View.Location, FRotator(Rig.View.Pitch, Rig.View.Yaw, Rig.View.Roll));
 }

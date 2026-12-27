@@ -67,16 +67,25 @@ void AParcoursHUD::DrawHUD()
 	DrawText(FString::Printf(TEXT("REC  %02d:%02d"), Seconds / 60, Seconds % 60), White, 76.0f * S, 44.0f * S, nullptr, 1.6f * S);
 	DrawText(FString::Printf(TEXT("%.1f km/h"), Player->GetSpeed() * 0.036), White, 48.0f * S, 82.0f * S, nullptr, 1.4f * S);
 
+	// Testanzeige: Hoehe der letzten Landung
+	const ParcoursCore::FMotor& Motor = Player->GetMotor();
+	if (Motor.LandDrop > 60.0)
+	{
+		const TCHAR* Result = Motor.Limp > 0.0 ? TEXT("harte Landung") : TEXT("ok");
+		DrawText(FString::Printf(TEXT("Fall %.1f m  %s"), Motor.LandDrop * 0.01, Result), White, 48.0f * S, 116.0f * S, nullptr, 1.4f * S);
+	}
+
 	if (Time < 14.0f)
 	{
 		const TCHAR* Lines[] = {
 			TEXT("WASD laufen (Schwung baut sich auf)   Umschalt gehen"),
 			TEXT("Leertaste springen   gedrueckt halten: flanken, greifen, hochziehen"),
+			TEXT("Strg kurz vor der Landung: abrollen (ab 2,5 m noetig)"),
 			TEXT("Haengen: W hoch   A/D hangeln   S+Leertaste abstossen   Strg loslassen"),
 			TEXT("R Neustart   H Anzeige aus   Bild auf/ab Maustempo") };
-		for (int32 I = 0; I < 4; ++I)
+		for (int32 I = 0; I < 5; ++I)
 		{
-			DrawText(FString(Lines[I]), White, 48.0f * S, Canvas->ClipY - (170.0f - 32.0f * I) * S, nullptr, 1.3f * S);
+			DrawText(FString(Lines[I]), White, 48.0f * S, Canvas->ClipY - (202.0f - 32.0f * I) * S, nullptr, 1.3f * S);
 		}
 	}
 }

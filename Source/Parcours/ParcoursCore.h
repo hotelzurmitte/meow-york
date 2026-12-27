@@ -24,6 +24,15 @@ namespace ParcoursCore
 		double JumpBuffer = 0.16;
 		double Radius = 32.0;
 		double Height = 180.0;
+
+		// Rollen (Strg kurz vor dem Aufsetzen). Werte aus dem Referenzvideo geschaetzt.
+		double RollMinHeight = 100.0;    // darunter wird nie gerollt
+		double RollHeight = 250.0;       // ab hier ist eine Rolle noetig, sonst harte Landung
+		double WorstHeight = 600.0;      // ab hier ist die harte Landung maximal schlimm
+		double RollWindow = 0.50;        // so frueh vor der Landung darf Strg gedrueckt werden
+		double RollLateWindow = 0.10;    // so spaet danach noch
+		double RollDuration = 0.88;
+		double LimpSpeed = 190.0;        // Tempo beim Humpeln direkt nach der Landung
 	};
 
 	// ---------------------------------------------------------------- Weltabfragen
@@ -60,7 +69,7 @@ namespace ParcoursCore
 
 	// ---------------------------------------------------------------- Bewegung
 	enum class EState : uint8 { Ground, Air, Hang, Traverse };
-	enum class EMove : uint8 { None, Vault, StepUp, Mantle, Catch, ClimbUp, ClimbOver };
+	enum class EMove : uint8 { None, Vault, StepUp, Mantle, Catch, ClimbUp, ClimbOver, Roll };
 	enum class ECommand : uint8 { Locomote, Jump, Kinematic, Release };
 
 	struct FInputState
@@ -89,6 +98,7 @@ namespace ParcoursCore
 		FVector Feet = FVector::ZeroVector;     // bei Kinematic
 		FVector Velocity = FVector::ZeroVector; // bei Jump und Release
 		double MaxSpeed = 430.0;
+		double Damage = 0.0; // 0..100, nur im Bild der harten Landung. Noch ohne Lebenspunkte dahinter.
 	};
 
 	struct FTraverse
@@ -116,6 +126,9 @@ namespace ParcoursCore
 		double Momentum = 0.0;    // 0..1
 		double HangTime = 0.0;
 		double ShimmyPhase = 0.0;
+		double LandDrop = 0.0;    // Hoehenunterschied der letzten Landung in cm
+		double Hurt = 0.0;        // 0..1, Schwere der harten Landung, nur in diesem Bild gesetzt
+		double Limp = 0.0;        // 0..1, wie stark gerade gehumpelt wird
 		double LandImpact = 0.0;  // Fallgeschwindigkeit im Moment der Landung, sonst 0
 
 		FOutput Step(double Dt, const IQuery& World, const FInputState& In, const FBodyState& Body);
@@ -125,7 +138,10 @@ namespace ParcoursCore
 		double Buffer = 0.0, Coyote = 0.0, GrabLock = 0.0, LastFallSpeed = 0.0;
 		bool bWasGrounded = false;
 		double VaultSide = 1.0;
+		double SupportZ = 0.0, RollBuffer = 0.0, HurtDelay = 0.0, PendingHurt = 0.0, LimpTime = 0.0, LimpTotal = 1.0;
+		bool bHasSupport = false;
 
+		FOutput BeginRoll(const IQuery& World, const FBodyState& Body, const FInputState& In);
 		FOutput Begin(EMove Move, const FLedge& Ledge, const FBodyState& Body, const FInputState& In);
 	};
 
@@ -149,6 +165,8 @@ namespace ParcoursCore
 	{
 		FVector Location = FVector::ZeroVector;
 		double Pitch = 0.0, Yaw = 0.0, Roll = 0.0;
+		double Pain = 0.0;  // 0..1: Bild wird grau und unscharf
+		double Split = 0.0; // 0..1: kurze RGB-Aufsplittung
 	};
 
 	class FRig
@@ -174,6 +192,7 @@ namespace ParcoursCore
 		double Dip = 0.0, DipVel = 0.0;
 		double Kick = 0.0, KickVel = 0.0;
 		double Speed01 = 0.0;
+		double Brace = 0.0, RollBlend = 0.0, Shock = 0.0, Pain = 0.0, Split = 0.0;
 	};
 
 	// ---------------------------------------------------------------- Testlevel

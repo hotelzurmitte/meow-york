@@ -20,13 +20,28 @@ Level im Editor sehen: neue leere Map anlegen und die Klasse `ParcoursCourse` hi
 | W A S D, Maus | laufen, umsehen. Schwung baut sich in 1,6 s auf |
 | Leertaste | springen |
 | Leertaste halten | flanken, hochstemmen, Kante greifen, hochziehen |
+| Strg kurz vor der Landung | abrollen |
 | Im Hängen: W / A, D | hochziehen / seitlich hangeln |
 | Im Hängen: S + Leertaste / Strg | abstoßen / loslassen |
 | Umschalt | gehen |
 | R / H | Neustart / Anzeige aus |
 | Bild auf, Bild ab | Maustempo |
 
-Gamepad: linker und rechter Stick, A springen, B loslassen.
+Gamepad: linker und rechter Stick, A springen, B loslassen und abrollen.
+
+## Fallen und Abrollen
+
+Gemessen wird der Höhenunterschied zwischen Absprung und Landung.
+
+| Fallhöhe | Ohne Strg | Mit Strg |
+|---|---|---|
+| unter 1 m | normale Landung | normale Landung |
+| 1 bis 2,5 m | tiefe Landung, Hände zum Boden | Rolle möglich |
+| ab 2,5 m | harte Landung | Rolle nötig, Schwung bleibt erhalten |
+
+Strg zählt von 0,5 s vor bis 0,1 s nach dem Aufsetzen. Harte Landung: Bild wackelt, wird grau und unscharf, kurzer RGB-Versatz, danach Humpeln (3 bis 7,5 s). Der Schaden (0 bis 100) wird berechnet, aber noch nicht von Lebenspunkten abgezogen.
+
+Zum Testen gibt es im Level die Fallstufen (1 bis 5 m). Ab den dunklen Stufen muss gerollt werden. Alle Werte stehen in `FTuning`.
 
 ## Was wo steht
 

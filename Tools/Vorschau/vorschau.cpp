@@ -98,7 +98,7 @@ struct Sim {
 	}
 };
 
-static const char* MN[] = {"-", "Flanke", "Aufschwung", "Hochstemmen", "Greifen", "Hochziehen", "Drueberklettern"};
+static const char* MN[] = {"-", "Flanke", "Aufschwung", "Hochstemmen", "Greifen", "Hochziehen", "Drueberklettern", "Rolle"};
 
 // Bot auf der Hauptlinie: haelt W, drueckt Leertaste vor Hindernissen und Kanten
 static void bot(Sim& s, double t) {
@@ -113,6 +113,13 @@ static void bot(Sim& s, double t) {
 	double wantP = s.M.State == EState::Ground ? -9 : (s.M.State == EState::Air ? -13 : -6);
 	if (s.M.Ahead.bValid && s.M.Ahead.Height > 160) wantP = 6;
 	I.Pitch += (wantP - I.Pitch) * .06;
+}
+
+// Vorfuehrung der Landungen: 0 = Rolle aus 3.5 m, 1 = harte Landung aus 3.5 m, 2 = 2 m ohne Rolle
+static void fallBot(Sim& s, double t, int kind) {
+	FInputState& I = s.In; if (t <= 0) { s = Sim(); s.Bd.Feet = V3(kind == 2 ? 4750 : 5650, 2660, kind == 2 ? 200 : 350); s.In.Yaw = -90; s.In.Pitch = -8; }
+	I.Forward = 1; I.MoveDir = V3(0, -1, 0); I.Yaw = -90; I.bJumpPressed = false; I.bJumpHeld = false;
+	bool air = s.M.State == EState::Air && s.Bd.Velocity.Z < -200; I.bDropPressed = kind == 0 && air && s.Bd.Feet.Z < -s.Bd.Velocity.Z * .15;
 }
 
 // ------------------------------------------------------------ Raytracer
@@ -175,13 +182,24 @@ static void render(const Sim& s, Img& im, double fovH, int frame, bool outside) 
 		}
 	});
 	for (auto& t : th) t.join();
+	if (outside || (v.Pain < .02 && v.Split < .02)) return;
+	// Nachbearbeitung der harten Landung: unscharf, grau, RGB-Versatz
+	int rad = (int)(v.Pain * v.Pain * im.w / 130.0); std::vector<uint8_t> a = im.px, b2(a.size());
+	for (int pass = 0; pass < 2 && rad > 0; pass++) {
+		for (int y = 0; y < im.h; y++) for (int k = 0; k < 3; k++) { int sum = 0, n = 0; for (int x = -rad; x < im.w; x++) { if (x + rad < im.w) { sum += a[(y * im.w + x + rad) * 3 + k]; n++; } if (x - rad - 1 >= 0) { sum -= a[(y * im.w + x - rad - 1) * 3 + k]; n--; } if (x >= 0) b2[(y * im.w + x) * 3 + k] = sum / n; } }
+		for (int x = 0; x < im.w; x++) for (int k = 0; k < 3; k++) { int sum = 0, n = 0; for (int y = -rad; y < im.h; y++) { if (y + rad < im.h) { sum += b2[((y + rad) * im.w + x) * 3 + k]; n++; } if (y - rad - 1 >= 0) { sum -= b2[((y - rad - 1) * im.w + x) * 3 + k]; n--; } if (y >= 0) a[(y * im.w + x) * 3 + k] = sum / n; } }
+	}
+	double g = std::min(v.Pain * 1.25, 1.0);
+	for (size_t i = 0; i < a.size(); i += 3) { double l = .3 * a[i] + .59 * a[i + 1] + .11 * a[i + 2]; for (int k = 0; k < 3; k++) a[i + k] = (uint8_t)(a[i + k] + (l * .92 - a[i + k]) * g); }
+	int off = (int)(v.Split * im.w / 45.0);
+	for (int y = 0; y < im.h; y++) for (int x = 0; x < im.w; x++) { size_t o = (y * im.w + x) * 3; im.px[o] = a[(y * im.w + std::min(x + off, im.w - 1)) * 3]; im.px[o + 1] = a[o + 1]; im.px[o + 2] = a[(y * im.w + std::max(x - off, 0)) * 3 + 2]; }
 }
 
 int main(int ac, char** av) {
 	std::string mode = ac > 1 ? av[1] : "test"; const double dt = 1 / 120.0; int bad = 0;
 	auto check = [&](bool ok, const char* what) { printf("%s  %s\n", ok ? "OK    " : "FEHLER", what); bad += !ok; };
 	if (mode == "test") {
-		Sim s; EState last = EState::Air; EMove lm = EMove::None; double T = 0, worstCam = 0, worstHand = 0; V3 pc, ph[2]; bool have = false; int cnt[7] = {0}; double finish = -1;
+		Sim s; EState last = EState::Air; EMove lm = EMove::None; double T = 0, worstCam = 0, worstHand = 0; V3 pc, ph[2]; bool have = false; int cnt[8] = {0}; double finish = -1;
 		for (; T < 60; T += dt) {
 			bot(s, T); s.step(dt); bool nt = s.M.State == EState::Traverse && (last != EState::Traverse || s.M.Trav.Time <= 0);
 			if (nt) { lm = s.M.Trav.Move; cnt[(int)lm]++; printf("%5.2fs x=%5.0f z=%4.0f %-15s Hoehe %3.0f Dauer %.2f Schwung %.2f\n", T, s.Bd.Feet.X, s.Bd.Feet.Z, MN[(int)lm], s.M.Trav.Ledge.Height, s.M.Trav.Duration, s.M.Momentum); }
@@ -205,12 +223,33 @@ int main(int ac, char** av) {
 			for (double t = 0; t < 5; t += dt) { bool h = t > .1 && t < 1.2; q.In.Forward = t < .3 ? 1 : 0; q.In.MoveDir = V3(t < .3 ? 1 : 0, 0, 0); q.In.bJumpPressed = h && !q.In.bJumpHeld; q.In.bJumpHeld = h; q.In.Right = t > 1.5 && t < 3.5 ? 1 : 0; q.In.bDropPressed = t > 4 && !dropped; if (t > 4) dropped = true; if (t < 1.5) y0 = q.Bd.Feet.Y; q.step(dt); if (t > 3.4 && t < 3.41) { check(q.M.State == EState::Hang, "Haengen bleiben"); check(q.Bd.Feet.Y - y0 > 150, "Seitlich hangeln"); } }
 			check(q.Bd.bGrounded && q.Bd.Feet.Z < 1, "Loslassen und landen"); }
 		{ Sim q; q.Bd.Feet = V3(600, 1200, 0); bool trav = false; for (double t = 0; t < 4; t += dt) { q.In.Forward = 1; q.In.MoveDir = V3(1, 0, 0); q.In.bJumpHeld = true; q.step(dt); trav |= q.M.State == EState::Traverse; if (q.Bd.Feet.Z > 299) break; } check(q.Bd.Feet.Z > 299 && !trav, "Treppe loest kein Klettern aus"); }
+		// Fallstufen: von jeder Hoehe herunterlaufen, mit und ohne Strg
+		double HT[] = {100, 150, 200, 250, 300, 350, 400, 500};
+		for (int i = 0; i < 8; i++) for (int k = 0; k < 3; k++) { // 0 ohne, 1 rechtzeitig, 2 zu frueh
+			Sim q; q.Bd.Feet = V3(4050 + i * 300, 2480, HT[i]); q.In.Yaw = -90; double hurt = 0, dmg = 0; bool roll = false; double tr = -1, t1 = -1, vEnd = 0; double left = -1; V3 pc; double cam = 0;
+			for (double t = 0; t < 4; t += dt) {
+				q.In.Forward = 1; q.In.MoveDir = V3(0, -1, 0); bool air = q.M.State == EState::Air && q.Bd.Feet.Z < HT[i] - 2; if (air && left < 0) left = t;
+				bool near = q.Bd.Velocity.Z < 0 && q.Bd.Feet.Z < -q.Bd.Velocity.Z * .2 + 3;
+				static bool done; if (t == 0) done = false; bool pr = k && air && !done && (k == 1 ? near : t - left < .02); if (pr) done = true; q.In.bDropPressed = pr;
+				q.step(dt); hurt = std::max(hurt, q.M.Hurt); if (q.M.State == EState::Traverse && q.M.Trav.Move == EMove::Roll) { if (!roll) tr = t; roll = true; } else if (roll && t1 < 0) { t1 = t; vEnd = q.Bd.Velocity.Size2(); }
+				V3 c = q.Rig.View.Location; if (t > .2) cam = std::max(cam, (c - pc).Size() / dt); pc = c; if (c.Z < 3) bad++;
+			}
+			char b[140]; bool need = HT[i] >= 250; bool expectRoll = k == 1; double fall = std::sqrt(2 * HT[i] / 1127.0); if (k == 2) expectRoll = fall < .5;
+			if (k == 2 && !need) continue;
+			bool ok = roll == expectRoll && (hurt > 0) == (need && !expectRoll) && cam < 2200; if (roll) ok = ok && vEnd > 300;
+			snprintf(b, 140, "Fall %.1f m %-13s -> %s%s, Schwere %.2f, Kamera max %.0f", HT[i] / 100, k == 0 ? "ohne Strg" : k == 1 ? "mit Strg" : "Strg zu frueh", roll ? "Rolle" : "keine Rolle", hurt > 0 ? ", harte Landung" : "", hurt, cam); check(ok, b);
+		}
 		printf("%d Fehler\n", bad); return bad != 0;
+	}
+	if (mode == "fall") { // vorschau fall w h fps art sekunden [aussen]
+		int w = atoi(av[2]), h = atoi(av[3]), fps = atoi(av[4]), kind = atoi(av[5]); double len = atof(av[6]); Sim s; Img im{w, h, {}}; int sub = 120 / fps, n = 0;
+		for (int fr = 0; fr < len * fps; fr++) { for (int k = 0; k < sub; k++, n++) { fallBot(s, n * dt, kind); s.step(dt); } render(s, im, ac > 7 ? 80 : 135, fr, ac > 7); fwrite(im.px.data(), 1, im.px.size(), stdout); }
+		return 0;
 	}
 	int w = atoi(av[2]), h = atoi(av[3]), fps = atoi(av[4]); double from = ac > 5 ? atof(av[5]) : 0, to = ac > 6 ? atof(av[6]) : 60; bool out = ac > 7; int sub = 120 / fps; Sim s; Img im{w, h, {}};
 	for (int fr = 0; fr < 60 * fps; fr++) {
 		for (int k = 0; k < sub; k++) { double t = (fr * sub + k) * dt; bot(s, t); s.step(dt); }
 		double t = fr / (double)fps; if (t < from) continue; if (t > to || s.Bd.Feet.X > 10400) break;
-		render(s, im, out ? 80 : 125, fr, out); fwrite(im.px.data(), 1, im.px.size(), stdout);
+		render(s, im, out ? 80 : 135, fr, out); fwrite(im.px.data(), 1, im.px.size(), stdout);
 	}
 }

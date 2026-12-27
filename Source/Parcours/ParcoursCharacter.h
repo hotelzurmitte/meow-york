@@ -38,6 +38,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Parcours")
 	float LensDistortion = 0.45f;
 
+	/** Harte Landung: Bild wird grau und unscharf, RGB-Versatz. Humpeln und Wackeln stecken im Bewegungskern. */
+	UPROPERTY(EditAnywhere, Category = "Parcours")
+	bool bPainEffects = true;
+
+	/** Schaden der letzten harten Landung (0..100). Vorbereitet, noch ohne Lebenspunkte. */
+	float GetLastDamage() const { return LastDamage; }
+
 	double GetSpeed() const { return BodyState.Velocity.Size2D(); }
 	const ParcoursCore::FMotor& GetMotor() const { return Motor; }
 
@@ -47,6 +54,7 @@ protected:
 private:
 	void ReadInput(float DeltaSeconds);
 	void ApplyCommand(const ParcoursCore::FOutput& Out, float DeltaSeconds);
+	void UpdateScreenEffects();
 	void DrawBody();
 	void ResetToStart();
 	FVector GetFeet() const;
@@ -80,4 +88,5 @@ private:
 	double LookYaw = 0.0;
 	double LookPitch = 0.0;
 	bool bKinematic = false;
+	float LastDamage = 0.0f;
 };

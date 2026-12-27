@@ -142,6 +142,12 @@ namespace ParcoursCore
 			P.Z = Mix(P0.Z, P1.Z, Smooth(0.0, 0.62, T));
 			return P;
 		}
+		if (Move == EMove::Roll)
+		{
+			FVector P = Hermite(P0, V0 * Duration, P1, V1 * Duration, T);
+			P.Z = Mix(P0.Z, P1.Z, T);
+			return P;
+		}
 		if (Move == EMove::Catch)
 		{
 			const double S = 1.0 - (1.0 - T) * (1.0 - T);
@@ -149,9 +155,9 @@ namespace ParcoursCore
 		}
 		// Mantle, ClimbUp: an die Wand, hochdruecken, ueber die Kante.
 		const FVector Wall = Ledge.Edge + Ledge.Normal * 33.0;
-		const FVector A = Mix(P0, Wall, Smooth(0.0, 0.35, T));
-		FVector P = Mix(A, P1, Smooth(0.42, 1.0, T));
-		P.Z = Mix(P0.Z, P1.Z, Smooth(0.0, 0.8, T));
+		const FVector A = Mix(P0, Wall, Smooth(0.0, 0.3, T));
+		FVector P = Mix(A, P1, Smooth(0.36, 1.0, T));
+		P.Z = Mix(P0.Z, P1.Z, Smooth(0.0, 0.6, T)); // explosiv ziehen: Augen nach rund 0.2 s ueber der Kante
 		return P;
 	}
 
@@ -162,7 +168,8 @@ namespace ParcoursCore
 		Momentum = HangTime = Buffer = Coyote = GrabLock = LandImpact = LastFallSpeed = 0.0;
 		Trav = FTraverse();
 		Ahead = Hang = FLedge();
-		bWasGrounded = false;
+		bWasGrounded = bHasSupport = false;
+		RollBuffer = HurtDelay = PendingHurt = LimpTime = Limp = Hurt = LandDrop = 0.0;
 	}
 
 	FOutput FMotor::Begin(EMove Move, const FLedge& Ledge, const FBodyState& Body, const FInputState& In)
@@ -224,10 +231,56 @@ namespace ParcoursCore
 		return O;
 	}
 
+	FOutput FMotor::BeginRoll(const IQuery& World, const FBodyState& Body, const FInputState& In)
+	{
+		const FVector FlatVel = Flat(Body.Velocity);
+		const FVector Dir = SafeDir(FlatVel, SafeDir(In.MoveDir, YawDir(In.Yaw)));
+		const double Carry = FMath::Clamp(FlatVel.Size(), 260.0, 560.0);
+		Trav = FTraverse();
+		Trav.Move = EMove::Roll;
+		Trav.Duration = Tune.RollDuration;
+		Trav.P0 = Body.Feet;
+
+		// So weit rollen, wie Platz ist: nicht durch Waende und nicht ueber Kanten.
+		const double Want = Carry * Trav.Duration * 0.78;
+		double Free = 0.0;
+		FVector End = Body.Feet;
+		for (double D = 20.0; D <= Want; D += 20.0)
+		{
+			const FVector P = Body.Feet + Dir * D;
+			const FRayHit Floor = World.Ray(FVector(P.X, P.Y, End.Z + 40.0), FVector(P.X, P.Y, End.Z - 40.0));
+			if (!Floor.bHit || Floor.bInside) { break; }
+			if (!World.CapsuleFree(Floor.Point + Up * 40.0, Tune.Radius - 4.0, Tune.Height - 40.0)) { break; }
+			End = Floor.Point + Up * 1.5;
+			Free = D;
+		}
+		Trav.P1 = End;
+		const double Scale = Clamp01(Free / FMath::Max(Want, 1.0));
+		Trav.V0 = Dir * (Carry * Scale);
+		Trav.V1 = Dir * ((In.Forward > 0.3 ? FMath::Max(Carry * 0.95, 380.0) : 120.0) * Scale);
+		Trav.HandSide = 1.0;
+		State = EState::Traverse;
+		Buffer = RollBuffer = HurtDelay = PendingHurt = 0.0;
+		FOutput O;
+		O.Command = ECommand::Kinematic;
+		O.Feet = Trav.P0;
+		O.MaxSpeed = Mix(Tune.RunSpeed, Tune.SprintSpeed, Momentum);
+		return O;
+	}
+
 	FOutput FMotor::Step(double Dt, const IQuery& World, const FInputState& In, const FBodyState& Body)
 	{
 		FOutput O;
 		LandImpact = 0.0;
+		Hurt = 0.0;
+		if (!bHasSupport)
+		{
+			bHasSupport = true;
+			SupportZ = Body.Feet.Z;
+		}
+		RollBuffer = In.bDropPressed && State != EState::Hang ? Tune.RollWindow : FMath::Max(RollBuffer - Dt, 0.0);
+		LimpTime = FMath::Max(LimpTime - Dt, 0.0);
+		Limp = Smooth(0.0, 0.6, LimpTime / LimpTotal);
 		Buffer = In.bJumpPressed ? Tune.JumpBuffer : FMath::Max(Buffer - Dt, 0.0);
 		GrabLock = FMath::Max(GrabLock - Dt, 0.0);
 
@@ -238,7 +291,9 @@ namespace ParcoursCore
 			const double Rate = bBuild ? (State == EState::Ground ? 1.0 : 0.0) : -2.5;
 			Momentum = Clamp01(Momentum + Rate * Dt / Tune.MomentumTime);
 		}
+		if (LimpTime > 0.0) { Momentum = 0.0; }
 		O.MaxSpeed = In.bWalk ? Tune.WalkSpeed : Mix(Tune.RunSpeed, Tune.SprintSpeed, Momentum);
+		O.MaxSpeed = Mix(O.MaxSpeed, FMath::Min(O.MaxSpeed, Tune.LimpSpeed), Limp);
 
 		// ---------------------------------------- laufende Kletterbewegung
 		if (State == EState::Traverse)
@@ -246,6 +301,7 @@ namespace ParcoursCore
 			Trav.Time += Dt;
 			O.Command = ECommand::Kinematic;
 			O.Feet = Trav.Eval();
+			SupportZ = O.Feet.Z;
 			if (Trav.Time >= Trav.Duration)
 			{
 				if (Trav.Move == EMove::Catch)
@@ -276,6 +332,7 @@ namespace ParcoursCore
 			O.Command = ECommand::Kinematic;
 			const FVector Into = Hang.Normal * -1.0;
 			O.Feet = Hang.Edge + Hang.Normal * 36.0 - Up * Tune.HangDrop;
+			SupportZ = O.Feet.Z;
 
 			if (In.bDropPressed || (Buffer > 0.0 && In.Forward < -0.3))
 			{
@@ -287,7 +344,7 @@ namespace ParcoursCore
 				O.Velocity = bPush ? Hang.Normal * 380.0 + Up * 330.0 : Hang.Normal * 40.0;
 				return O;
 			}
-			if (Buffer > 0.0 || (In.Forward > 0.5 && HangTime > 0.10))
+			if (Buffer > 0.0 || (In.Forward > 0.5 && HangTime > 0.03))
 			{
 				FBodyState B = Body;
 				B.Feet = O.Feet;
@@ -316,7 +373,38 @@ namespace ParcoursCore
 		// ---------------------------------------- Boden und Luft
 		if (Body.bGrounded)
 		{
-			if (!bWasGrounded) { LandImpact = FMath::Max(LastFallSpeed, 1.0); }
+			if (!bWasGrounded)
+			{
+				LandImpact = FMath::Max(LastFallSpeed, 1.0);
+				LandDrop = SupportZ - Body.Feet.Z;
+				if (LandDrop >= Tune.RollMinHeight && RollBuffer > 0.0)
+				{
+					SupportZ = Body.Feet.Z;
+					bWasGrounded = true;
+					return BeginRoll(World, Body, In);
+				}
+				if (LandDrop >= Tune.RollHeight)
+				{
+					PendingHurt = Mix(0.35, 1.0, Clamp01((LandDrop - Tune.RollHeight) / (Tune.WorstHeight - Tune.RollHeight)));
+					HurtDelay = Tune.RollLateWindow;
+				}
+			}
+			SupportZ = Body.Feet.Z;
+			if (PendingHurt > 0.0)
+			{
+				if (In.bDropPressed) { return BeginRoll(World, Body, In); } // gerade noch rechtzeitig
+				HurtDelay -= Dt;
+				if (HurtDelay <= 0.0)
+				{
+					Hurt = PendingHurt;
+					PendingHurt = 0.0;
+					Momentum = 0.0;
+					LimpTotal = 2.5 + 5.0 * Hurt;
+					LimpTime = LimpTotal;
+					Limp = 1.0;
+					O.Damage = Hurt * 100.0;
+				}
+			}
 			State = EState::Ground;
 			Coyote = Tune.CoyoteTime;
 			LastFallSpeed = 0.0;
@@ -385,7 +473,7 @@ namespace ParcoursCore
 			State = EState::Air;
 			bWasGrounded = false;
 			O.Command = ECommand::Jump;
-			O.Velocity = FlatVel + Up * Tune.JumpVelocity;
+			O.Velocity = FlatVel + Up * (Tune.JumpVelocity * (1.0 - 0.25 * Limp));
 		}
 		return O;
 	}
@@ -423,6 +511,23 @@ namespace ParcoursCore
 		Parts.Add(P);
 	}
 
+	// Drehwinkel der Rolle ueber die Zeit, aus dem Referenzvideo abgelesen: schnell hinein, weich heraus.
+	static double RollAngle(double U)
+	{
+		static const double X[] = {0.0, 0.16, 0.35, 0.50, 0.65, 0.80, 1.0};
+		static const double Y[] = {0.0, 70.0, 180.0, 255.0, 312.0, 345.0, 360.0};
+		static const double M[] = {150.0, 510.0, 540.0, 440.0, 290.0, 140.0, 0.0};
+		for (int32 I = 0; I < 6; ++I)
+		{
+			if (U <= X[I + 1])
+			{
+				const double W = X[I + 1] - X[I];
+				return Hermite(Y[I], M[I] * W, Y[I + 1], M[I + 1] * W, (U - X[I]) / W);
+			}
+		}
+		return 360.0;
+	}
+
 	void FRig::Update(double Dt, const FMotor& Motor, const FInputState& In, const FBodyState& Body)
 	{
 		Dt = FMath::Clamp(Dt, 0.0001, 0.05);
@@ -432,7 +537,8 @@ namespace ParcoursCore
 		const bool bClimb = bTrav && !bHang;
 		const bool bGround = Motor.State == EState::Ground;
 		const FLedge& Ledge = Motor.State == EState::Hang ? Motor.Hang : Trav.Ledge;
-		const FVector WallDir = Ledge.Normal * -1.0;
+		const bool bRoll = bTrav && Trav.Move == EMove::Roll;
+		const FVector WallDir = bRoll ? SafeDir(Flat(Trav.V0), YawDir(In.Yaw)) : Ledge.Normal * -1.0;
 		const double WallYaw = FMath::Atan2(WallDir.Y, WallDir.X) * 180.0 / Pi;
 
 		if (!bInit)
@@ -443,6 +549,7 @@ namespace ParcoursCore
 			ViewPitch = In.Pitch;
 			Contact[0] = Contact[1] = ContactRamp[0] = ContactRamp[1] = Reach = 0.0;
 			Dip = DipVel = Kick = KickVel = StrafeRoll = 0.0;
+			Brace = RollBlend = Shock = Pain = Split = 0.0;
 			WGround = 1.0; WAir = WHang = WTrav = 0.0;
 			for (int32 I = 0; I < 2; ++I)
 			{
@@ -476,7 +583,7 @@ namespace ParcoursCore
 		const FVector R(-F.Y, F.X, 0.0);
 
 		// --- Schrittzyklus
-		const double Cadence = 1.15 + 1.0 * Speed01;
+		const double Cadence = (1.05 + 0.65 * Speed01) * (1.0 - 0.12 * Motor.Limp); // Video: 1.2 bis 1.5 Doppelschritte pro Sekunde
 		if (bGround && Speed > 20.0) { Phase += 2.0 * Pi * Cadence * Dt; }
 		else if (!bGround) { Phase += 2.0 * Pi * 0.45 * Dt; }
 
@@ -487,23 +594,54 @@ namespace ParcoursCore
 			KickVel -= FMath::Clamp(Motor.LandImpact * 0.13, 8.0, 120.0);
 		}
 		DipVel += (-150.0 * Dip - 19.0 * DipVel) * Dt;
-		Dip = FMath::Clamp(Dip + DipVel * Dt, -12.0, 48.0);
+		Dip = FMath::Clamp(Dip + DipVel * Dt, -12.0, 60.0);
+		// tiefe Landung ohne Rolle: Haende gehen zum Boden
+		if (Motor.LandImpact > 0.0) { Brace = Clamp01((Motor.LandDrop - 130.0) / 90.0); }
+		Brace *= FMath::Exp(-4.5 * Dt);
+		// harte Landung: Erschuetterung, grau, unscharf, RGB-Versatz
+		if (Motor.Hurt > 0.0)
+		{
+			Shock = Motor.Hurt;
+			Split = FMath::Min(0.55 + 0.45 * Motor.Hurt, 1.0);
+			Pain = FMath::Min(0.55 + 0.45 * Motor.Hurt, 1.0);
+			DipVel += 160.0 * Motor.Hurt;
+		}
+		Shock *= FMath::Exp(-2.6 * Dt);
+		Split *= FMath::Exp(-6.0 * Dt);
+		Pain *= FMath::Exp(-(0.35 + 0.35 * (1.0 - Motor.Limp)) * Dt);
 		KickVel += (-170.0 * Kick - 17.0 * KickVel) * Dt;
 		Kick += KickVel * Dt;
 
 		// --- Fortschritt der Kletterbewegung
 		const double U = Trav.U();
 		const bool bOver = Trav.Move == EMove::Vault || Trav.Move == EMove::ClimbOver;
-		const double Bell = bClimb ? FMath::Sin(Pi * U) : 0.0;
+		RollBlend = bRoll ? Smooth(0.0, 0.12, U) * (1.0 - Smooth(0.80, 1.0, U)) : RollBlend * FMath::Exp(-30.0 * Dt);
+		const double RB = RollBlend;
+		const double Turned = bRoll ? RollAngle(U) : 0.0;
+		const double Bell = bClimb && !bRoll ? FMath::Sin(Pi * U) : 0.0;
 
-		const double CrouchTrav = bOver ? 10.0 : 40.0 * Smooth(0.35, 0.72, U) * (1.0 - Smooth(0.78, 1.0, U));
+		const double CrouchTrav = bRoll ? 34.0 * (1.0 - Smooth(0.75, 1.0, U)) : bOver ? 10.0 : 40.0 * Smooth(0.35, 0.72, U) * (1.0 - Smooth(0.78, 1.0, U));
 		const double Crouch = Dip + G * (4.0 + 5.0 * Speed01) + V * CrouchTrav;
-		const double Lean = G * 10.0 * Speed01 + A * 7.0 + V * (bOver ? 24.0 : 30.0) * Bell + H * -3.0 + Dip * 0.55;
+		const double Lean = G * 10.0 * Speed01 + A * 7.0 + V * (bOver ? 20.0 : 34.0) * Bell + H * -3.0 + Dip * 0.55;
 		const double LeanR = Lean * Pi / 180.0;
 
-		const FVector Pelvis = Root + Up * (96.0 - Crouch) - F * (Lean * 0.25);
-		const FVector Chest = Pelvis + Up * (46.0 * FMath::Cos(LeanR)) + F * (46.0 * FMath::Sin(LeanR));
-		const FVector HeadBase = Chest + Up * 26.0 + F * (9.0 + Lean * 0.12 - 12.0 * H);
+		FVector Pelvis = Root + Up * (96.0 - Crouch) - F * (Lean * 0.25);
+		FVector Chest = Pelvis + Up * (46.0 * FMath::Cos(LeanR)) + F * (46.0 * FMath::Sin(LeanR));
+		FVector HeadBase = Chest + Up * 26.0 + F * (9.0 + Lean * 0.12 - 12.0 * H);
+
+		// --- Rolle: eingerollter Koerper dreht sich als Ganzes nach vorn
+		const double TurnR = Turned * Pi / 180.0;
+		const FVector BF = F * FMath::Cos(TurnR) - Up * FMath::Sin(TurnR);
+		const FVector BU = Up * FMath::Cos(TurnR) + F * FMath::Sin(TurnR);
+		if (RB > 0.001)
+		{
+			const FVector Ball = Root + Up * (39.0 + 19.0 * FMath::Cos(TurnR) + 9.0 * FMath::Sin(TurnR));
+			Pelvis = Mix(Pelvis, Ball - BF * 14.0 - BU * 16.0, RB);
+			Chest = Mix(Chest, Ball - BF * 2.0 + BU * 20.0, RB);
+			HeadBase = Mix(HeadBase, Ball + BF * 9.0 + BU * 30.0, RB);
+			Chest.Z = FMath::Max(Chest.Z, Root.Z + 13.0);
+			HeadBase.Z = FMath::Max(HeadBase.Z, Root.Z + 15.0);
+		}
 
 		// --- Greifpunkte
 		const FVector Along(-WallDir.Y, WallDir.X, 0.0);
@@ -512,7 +650,13 @@ namespace ParcoursCore
 			const double Side = I == 0 ? -1.0 : 1.0;
 			bool bHold = false;
 			FVector Point = Ledge.Edge, Dir = WallDir;
-			if (bHang)
+			if (bRoll)
+			{
+				bHold = U < 0.30; // Haende setzen vor dem Kopf auf, leicht versetzt
+				Point = Trav.P0 + WallDir * (62.0 + Side * 9.0) + Along * (Side * 19.0) + Up * 3.0;
+				Dir = SafeDir(WallDir * 0.8 - Along * (Side * 0.5), WallDir);
+			}
+			else if (bHang)
 			{
 				bHold = true;
 				double Lift = 0.0, Slide = 0.0;
@@ -522,7 +666,7 @@ namespace ParcoursCore
 					Lift = 7.0 * FMath::Max(Sw, 0.0);
 					Slide = 9.0 * FMath::Cos(Motor.ShimmyPhase + (I == 0 ? 0.0 : Pi));
 				}
-				Point = Ledge.Edge + Along * (Side * 23.0 + Slide) + Ledge.Normal * 5.0 + Up * (Lift - 6.0);
+				Point = Ledge.Edge + Along * (Side * 29.0 + Slide) + Ledge.Normal * 5.0 + Up * (Lift - 6.0);
 				Dir = SafeDir(Up * 0.85 + WallDir * 0.5, Up);
 			}
 			else if (bClimb && bOver)
@@ -535,8 +679,8 @@ namespace ParcoursCore
 			{
 				bHold = U < (Trav.Move == EMove::StepUp ? 0.55 : 0.74) && !(Trav.Move == EMove::StepUp && Side * Trav.HandSide < 0.0);
 				const double Push = Smooth(0.12, 0.42, U);
-				Point = Ledge.Edge + Along * (Side * 24.0) + Mix(Ledge.Normal * 5.0 - Up * 6.0, WallDir * 9.0 + Up * 4.0, Push);
-				Dir = SafeDir(Mix(Up * 0.85 + WallDir * 0.5, WallDir, Push), WallDir);
+				Point = Ledge.Edge + Along * (Side * 29.0) + Mix(Ledge.Normal * 5.0 - Up * 6.0, WallDir * 9.0 + Up * 4.0, Push);
+				Dir = SafeDir(Mix(Up * 0.85 + WallDir * 0.5, WallDir * 0.75 - Along * (Side * 0.65), Push), WallDir); // Handflaechen drehen beim Stuetzen nach innen
 			}
 			if (bHold)
 			{
@@ -556,19 +700,19 @@ namespace ParcoursCore
 			const FVector AL(-AW.Y, AW.X, 0.0);
 			for (int32 I = 0; I < 2; ++I)
 			{
-				ReachPoint[I] = Motor.Ahead.Edge + AL * (I == 0 ? -23.0 : 23.0) + Motor.Ahead.Normal * 5.0 + Up * 2.0;
+				ReachPoint[I] = Motor.Ahead.Edge + AL * (I == 0 ? -29.0 : 29.0) + Motor.Ahead.Normal * 5.0 + Up * 2.0;
 			}
 		}
 		Reach += ((bReach ? 1.0 : 0.0) - Reach) * Approach(9.0, Dt);
 
 		// ---------------------------------------- Gliedmassen
 		Parts.Reset();
-		AddBox(Parts, ETint::Pants, Pelvis - Up * 9.0, Pelvis + Up * 8.0, R, 15.0, 10.0);
-		AddBox(Parts, ETint::Sleeve, Pelvis + Up * 6.0, Chest + Up * 4.0, R, 17.0, 10.5);
+		AddBox(Parts, ETint::Pants, Pelvis - Mix(Up, BU, RB) * 9.0, Pelvis + Mix(Up, BU, RB) * 8.0, R, 15.0, 10.0);
+		AddBox(Parts, ETint::Sleeve, Pelvis + Mix(Up, BU, RB) * 6.0, Chest + Mix(Up, BU, RB) * 4.0, R, 17.0, 10.5);
 		AddBall(Parts, ETint::Skin, HeadBase + Up * 4.0 - F * 7.0, 11.5, true);
 
 		const FVector MoveDir = SafeDir(FlatVel, F);
-		const double Tucked = Clamp01(1.0 - FMath::Abs(Body.Velocity.Z + 80.0) / 620.0); // Knie am Scheitelpunkt anziehen
+		const double Pike = Smooth(180.0, -220.0, Body.Velocity.Z) * (1.0 - 0.7 * Reach);
 		for (int32 I = 0; I < 2; ++I)
 		{
 			const double Side = I == 0 ? -1.0 : 1.0;
@@ -576,18 +720,36 @@ namespace ParcoursCore
 			const double S = Speed01;
 
 			// ---- Bein
-			const FVector Hip = Pelvis + R * (Side * 10.0) - Up * 4.0;
+			const FVector Hip = Pelvis + R * (Side * 10.0) - Mix(Up, BU, RB) * 4.0;
 			const double Stride = 54.0 * S;
 			const double LiftF = FMath::Max(-FMath::Sin(Ph), 0.0);
 			const FVector FootRun = Root + R * (Side * 9.0) + MoveDir * (Stride * FMath::Cos(Ph)) + Up * (9.0 + LiftF * (4.0 + 34.0 * S));
-			const FVector FootAir = Root + R * (Side * 11.0) + F * (Tucked * 44.0 + Side * 14.0 * (1.0 - Tucked) + 4.0) + Up * (20.0 + 26.0 * Tucked + 5.0 * Side);
+// Im Flug: erst Schritt, dann beide Beine gestreckt nach vorn, eng nebeneinander
+			const FVector FootAir = Root + R * (Side * Mix(11.0, 7.5, Pike)) + F * (Pike * 68.0 + Side * 16.0 * (1.0 - Pike) + 4.0) + Up * (18.0 + 28.0 * Pike + 4.0 * Side * (1.0 - Pike));
 			const FVector FootHang = Ledge.Edge + Ledge.Normal * 12.0 + Along * (Side * 14.0) - Up * (Motor.Tune.HangDrop - 34.0 - Side * 9.0);
 			FVector FootTrav = FootAir;
-			if (bOver)
+			if (bRoll)
+			{
+				FootTrav = Pelvis + BF * (44.0 + 5.0 * Side) - BU * (16.0 + 9.0 * Side) + R * (Side * 13.0);
+			}
+			else if (Trav.Move == EMove::Vault && Ledge.Depth >= 14.0)
+			{
+				// Mauer: ein Fuss tritt oben auf, der andere zieht durch
+				const bool bPlant = Side * Trav.HandSide < 0.0;
+				const FVector Top = Ledge.Edge + WallDir * FMath::Min(Ledge.Depth * 0.5, 20.0) + Along * (Side * 9.0) + Up * 9.0;
+				const FVector Through = Root + F * 38.0 + Along * (Side * 10.0);
+				const FVector Free = FVector(Through.X, Through.Y, FMath::Max(Ledge.Edge.Z + 20.0, Root.Z + 20.0));
+				FootTrav = Mix(FootAir, bPlant ? Top : Free, Smooth(0.06, 0.32, U) * (1.0 - Smooth(0.66, 1.0, U)));
+			}
+			else if (bOver)
 			{
 				const double Sw = -Trav.HandSide; // Beine auf die Seite der freien Hand
 				const FVector Tuck = Root + F * 34.0 + R * (Sw * 30.0 + Side * 9.0);
 				FootTrav = Mix(FootAir, FVector(Tuck.X, Tuck.Y, FMath::Max(Ledge.Edge.Z + 17.0, Root.Z + 20.0)), Smooth(0.10, 0.38, U) * (1.0 - Smooth(0.70, 1.0, U)));
+			}
+			else if (Trav.Move == EMove::Roll) // Rolle vorbei, blendet in den Lauf
+			{
+				FootTrav = FootRun;
 			}
 			else if (Trav.Move != EMove::None)
 			{
@@ -597,16 +759,16 @@ namespace ParcoursCore
 				FootTrav = Mix(WallFoot, TopFoot, On) + (Up * 20.0 + Ledge.Normal * 10.0) * FMath::Sin(Pi * On);
 			}
 			FVector Foot = FootRun * G + FootAir * A + FootHang * H + FootTrav * V;
-			const FVector Knee = SolveJoint(Hip, Foot, 45.0, 45.0, F + R * (Side * 0.15));
+			const FVector Knee = SolveJoint(Hip, Foot, 45.0, 45.0, Mix(F, BF + BU * 0.6, RB) + R * (Side * 0.15));
 			AddBone(Parts, ETint::Pants, Hip, Knee, 7.2);
 			AddBall(Parts, ETint::Pants, Knee, 6.4);
 			AddBone(Parts, ETint::Pants, Knee, Foot, 5.4);
 			const double Point = G * LiftF * 0.8 * S + A * 0.45 + H * -0.5 + V * 0.2;
-			const FVector Toe = SafeDir(F - Up * Point, F);
+			const FVector Toe = SafeDir(Mix(F - Up * Point + Up * (A * 0.9 * Pike), BF + BU * 0.8, RB), F);
 			AddBox(Parts, ETint::Shoe, Foot - Toe * 8.0 - Up * 3.0, Foot + Toe * 19.0 - Up * 4.5, R, 4.8, 4.3);
 
 			// ---- Arm: Hand gegenlaeufig zum Bein, im GoPro-Bild sichtbar
-			const FVector Shoulder = Chest + R * (Side * 18.5) + Up * 2.0;
+			const FVector Shoulder = Chest + R * (Side * 18.5) + Mix(Up, BU, RB) * 2.0;
 			const double Sw = -FMath::Cos(Ph);
 			const double Fore = FMath::Max(Sw, 0.0), Back = FMath::Min(Sw, 0.0);
 			const FVector HandIdle = Shoulder + F * 14.0 - Up * 46.0 + R * (Side * 5.0);
@@ -617,9 +779,11 @@ namespace ParcoursCore
 			FVector Hand = HandRun * G + HandAir * A + HandFree * (H + V);
 			const FVector ToReach = ReachPoint[I] - Shoulder; // nie weiter als eine Armlaenge ziehen
 			const FVector ReachHand = Shoulder + SafeDir(ToReach, F) * FMath::Min(ToReach.Size(), 57.0);
+			Hand = Mix(Hand, Root + F * 52.0 + R * (Side * 20.0) + Up * 6.0, Brace * G);
+			Hand = Mix(Hand, Chest + BF * 34.0 - BU * 6.0 + R * (Side * 27.0), RB);
 			Hand = Mix(Hand, ReachHand, Reach * 0.92 * (1.0 - Contact[I]));
 			Hand = Mix(Hand, ContactPoint[I], Contact[I]);
-			const FVector Elbow = SolveJoint(Shoulder, Hand, 30.0, 27.0, Up * -0.8 + R * (Side * 0.75) - F * 0.35);
+			const FVector Elbow = SolveJoint(Shoulder, Hand, 30.0, 27.0, Mix(Up, BU, RB) * -0.8 + R * (Side * 0.75) - Mix(F, BF, RB) * 0.35);
 
 			AddBall(Parts, ETint::Sleeve, Shoulder, 6.6);
 			AddBone(Parts, ETint::Sleeve, Shoulder, Elbow, 5.2);
@@ -670,12 +834,27 @@ namespace ParcoursCore
 		View.Location = HeadBase + (Up * (3.2 * Run * Jolt) + VR * (2.6 * Run * FMath::Sin(Phase))) * Sh + VF * 3.0;
 		const double Fall = A * FMath::Clamp(-Body.Velocity.Z / 900.0, -0.5, 1.0);
 		View.Pitch = ViewPitch + Kick
-			+ Sh * (0.9 * Run * FMath::Sin(Phase * 2.0 + 0.9) + 0.35 * N1 - 15.0 * Fall)
-			+ H * 24.0 - V * (bOver ? 9.0 : 15.0) * Bell;
+			+ Sh * (0.9 * Run * FMath::Sin(Phase * 2.0 + 0.9) + 0.35 * N1 - 34.0 * FMath::Max(Fall, 0.0) * (1.0 - 0.8 * Reach))
+			+ H * 24.0 - V * (bOver ? 9.0 : 30.0) * Bell;
 		View.Pitch = FMath::Clamp(View.Pitch, -88.0, 88.0);
+		View.Pitch = Mix(View.Pitch, -8.0, bRoll ? RB * 0.7 : 0.0) - Turned;
 		View.Yaw = ViewYaw + Sh * (1.0 * Run * FMath::Sin(Phase + 0.5) + 0.35 * N2);
-		View.Roll = StrafeRoll + Sh * (1.7 * Run * FMath::Sin(Phase) + 0.4 * N2)
-			+ V * Bell * (bOver ? 9.0 * Trav.HandSide : 4.0 * FMath::Sin(U * 6.0));
+		View.Roll = StrafeRoll + Sh * (2.4 * Run * FMath::Sin(Phase) + 0.4 * N2)
+			+ V * Bell * (bOver ? 9.0 * Trav.HandSide : 4.0 * FMath::Sin(U * 6.0))
+			+ (bRoll ? -36.0 * Smooth(0.30, 0.62, U) * (1.0 - Smooth(0.68, 1.0, U)) : 0.0); // ueber die Schulter gerollt: Bild kommt schraeg wieder hoch
+
+		// Humpeln: jeder zweite Schritt sackt ab
+		const double Hobble = G * Motor.Limp * Smooth(0.03, 0.2, Speed01) * FMath::Max(FMath::Sin(Phase), 0.0);
+		View.Location = View.Location - Up * (7.5 * Hobble);
+		View.Roll += 5.0 * Hobble;
+		View.Pitch -= 2.5 * Hobble;
+		// Erschuetterung
+		const double Q1 = FMath::Sin(Clock * 47.0) + 0.7 * FMath::Sin(Clock * 71.0 + 1.0), Q2 = FMath::Sin(Clock * 53.0 + 2.0) + 0.7 * FMath::Sin(Clock * 83.0);
+		View.Pitch += 3.2 * Shock * Q1;
+		View.Yaw += 2.2 * Shock * Q2;
+		View.Roll += 4.0 * Shock * FMath::Sin(Clock * 39.0 + 0.5);
+		View.Pain = Clamp01(Pain);
+		View.Split = Clamp01(Split);
 	}
 
 	// ================================================================ Testlevel
@@ -760,7 +939,7 @@ namespace ParcoursCore
 
 		// ---- Hauptlinie (Y um 0): Flow-Strecke geradeaus
 		AddRail(Out, true, 900.0, -250.0, 250.0, 0.0, 100.0);
-		AddRail(Out, true, 1500.0, -250.0, 250.0, 0.0, 95.0);
+		Add(Out, ESurface::Box, 1485.0, 1515.0, -250.0, 250.0, 0.0, 95.0); // Bruestung zum Drueberschreiten
 		AddCrate(Out, 2150.0, 2550.0, -200.0, 200.0, 120.0);
 		AddCrate(Out, 2850.0, 3250.0, -200.0, 200.0, 230.0);
 		AddCrate(Out, 3560.0, 4000.0, -200.0, 200.0, 300.0);
@@ -791,9 +970,19 @@ namespace ParcoursCore
 		AddStairs(Out, 3000.0, 1000.0, 1300.0, 230.0, 14, 30.0, -1, false);
 		for (int32 I = 0; I < 5; ++I) // Gelaenderfolge fuer Rhythmus
 		{
-			AddRail(Out, true, 4000.0 + I * 480.0, 1000.0, 1500.0, 0.0, 85.0 + 10.0 * (I % 3));
+			const double X = 4000.0 + I * 480.0, H = 85.0 + 10.0 * (I % 3);
+			if (I % 2 == 0) { AddRail(Out, true, X, 1000.0, 1500.0, 0.0, H); }
+			else { Add(Out, ESurface::Box, X - 15.0, X + 15.0, 1000.0, 1500.0, 0.0, H); }
 		}
 		AddFence(Out, 6700.0, 1000.0, 1600.0, 180.0);
 		AddFence(Out, 7400.0, 1000.0, 1600.0, 240.0);
+
+		// ---- Fallstufen: hochklettern und seitlich herunterspringen. Ab 2.5 m (dunkle Stufen) muss gerollt werden.
+		const double Heights[] = {100.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0, 500.0};
+		for (int32 I = 0; I < 8; ++I)
+		{
+			const double X = 4000.0 + I * 300.0;
+			Add(Out, Heights[I] >= 250.0 ? ESurface::Stairs : ESurface::Box, X, X + 300.0, 2300.0, 2700.0, 0.0, Heights[I]);
+		}
 	}
 }
