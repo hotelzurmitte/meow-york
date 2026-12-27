@@ -272,8 +272,13 @@ void AParcoursCharacter::ApplyCommand(const ParcoursCore::FOutput& Out, float De
 		BodyState.Velocity = Out.Velocity;
 		break;
 
+	case ECommand::Bump: // von der Wand abprallen
+		Move->Velocity = Out.Velocity;
+		BodyState.Velocity = Out.Velocity;
+		break;
+
 	case ECommand::Locomote:
-		AddMovementInput(InputNow.MoveDir, 1.0f);
+		AddMovementInput(Out.Steer, 1.0f);
 		break;
 	}
 }
@@ -306,7 +311,7 @@ void AParcoursCharacter::Tick(float DeltaSeconds)
 	BodyState.Feet = GetFeet();
 
 	Rig.CameraShake = CameraShake;
-	Rig.Update(DeltaSeconds, Motor, InputNow, BodyState);
+	Rig.Update(DeltaSeconds, Motor, InputNow, BodyState, &Query);
 	UpdateScreenEffects();
 	DrawBody();
 	Camera->SetWorldLocationAndRotation(Rig.View.Location, FRotator(Rig.View.Pitch, Rig.View.Yaw, Rig.View.Roll));

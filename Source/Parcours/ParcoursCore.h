@@ -32,6 +32,12 @@ namespace ParcoursCore
 		double RollWindow = 0.50;        // so frueh vor der Landung darf Strg gedrueckt werden
 		double RollLateWindow = 0.10;    // so spaet danach noch
 		double RollDuration = 0.88;
+		double RollSideLow = 55.0;       // Grad: so schraeg wird bei etwa 2 m ueber die Schulter gerollt
+		double RollSideHigh = 28.0;      // Grad: bei 4 m und mehr gerader nach vorn
+		// Aufprall auf Waende
+		double BumpSpeedGround = 420.0;  // Tempo in die Wand hinein, ab dem man abprallt
+		double BumpSpeedAir = 200.0;
+		double MaxCatchFall = 520.0;     // schneller fallend rutschen die Haende von der Kante
 		double LimpSpeed = 190.0;        // Tempo beim Humpeln direkt nach der Landung
 	};
 
@@ -69,8 +75,8 @@ namespace ParcoursCore
 
 	// ---------------------------------------------------------------- Bewegung
 	enum class EState : uint8 { Ground, Air, Hang, Traverse };
-	enum class EMove : uint8 { None, Vault, StepUp, Mantle, Catch, ClimbUp, ClimbOver, Roll };
-	enum class ECommand : uint8 { Locomote, Jump, Kinematic, Release };
+	enum class EMove : uint8 { None, Vault, StepUp, Mantle, Catch, ClimbUp, ClimbOver, Roll, HardLand };
+	enum class ECommand : uint8 { Locomote, Jump, Kinematic, Release, Bump };
 
 	struct FInputState
 	{
@@ -96,7 +102,8 @@ namespace ParcoursCore
 	{
 		ECommand Command = ECommand::Locomote;
 		FVector Feet = FVector::ZeroVector;     // bei Kinematic
-		FVector Velocity = FVector::ZeroVector; // bei Jump und Release
+		FVector Velocity = FVector::ZeroVector; // bei Jump, Release und Bump
+		FVector Steer = FVector::ZeroVector;    // Laufrichtung fuer Locomote und Bump
 		double MaxSpeed = 430.0;
 		double Damage = 0.0; // 0..100, nur im Bild der harten Landung. Noch ohne Lebenspunkte dahinter.
 	};
@@ -109,6 +116,8 @@ namespace ParcoursCore
 		FVector P1 = FVector::ZeroVector, V1 = FVector::ZeroVector;
 		double MidZ = 0.0, MidU = 0.5;
 		double Time = 0.0, Duration = 1.0;
+		double Tilt = 0.0;     // Grad, Schraeglage der Rolle
+		double Power = 0.0;    // 0..1, Wucht der harten Landung
 		double HandSide = 1.0; // welche Hand beim Flankieren stuetzt
 
 		double U() const;
@@ -129,6 +138,9 @@ namespace ParcoursCore
 		double LandDrop = 0.0;    // Hoehenunterschied der letzten Landung in cm
 		double Hurt = 0.0;        // 0..1, Schwere der harten Landung, nur in diesem Bild gesetzt
 		double Limp = 0.0;        // 0..1, wie stark gerade gehumpelt wird
+		double WallHit = 0.0;     // 0..1, Wucht eines Wandaufpralls, nur in diesem Bild gesetzt
+		FVector WallPoint = FVector::ZeroVector, WallNormal = FVector::ForwardVector;
+		bool bSettle = false;     // Kletterbewegung endete in diesem Bild auf den Fuessen
 		double LandImpact = 0.0;  // Fallgeschwindigkeit im Moment der Landung, sonst 0
 
 		FOutput Step(double Dt, const IQuery& World, const FInputState& In, const FBodyState& Body);
@@ -139,9 +151,13 @@ namespace ParcoursCore
 		bool bWasGrounded = false;
 		double VaultSide = 1.0;
 		double SupportZ = 0.0, RollBuffer = 0.0, HurtDelay = 0.0, PendingHurt = 0.0, LimpTime = 0.0, LimpTotal = 1.0;
-		bool bHasSupport = false;
+		bool bHasSupport = false, bNoGrab = false;
+		double BumpLock = 0.0, Absorb = 0.0;
+		FVector LastFlat = FVector::ZeroVector;
 
 		FOutput BeginRoll(const IQuery& World, const FBodyState& Body, const FInputState& In);
+		FOutput BeginHardLand(const IQuery& World, const FBodyState& Body, const FInputState& In, double Power);
+		bool TryBump(double Dt, const IQuery& World, const FBodyState& Body, bool bWantsUp, FOutput& O);
 		FOutput Begin(EMove Move, const FLedge& Ledge, const FBodyState& Body, const FInputState& In);
 	};
 
@@ -176,7 +192,7 @@ namespace ParcoursCore
 		TArray<FPart> Parts;      // Anzahl und Reihenfolge bleiben konstant
 		FView View;
 
-		void Update(double Dt, const FMotor& Motor, const FInputState& In, const FBodyState& Body);
+		void Update(double Dt, const FMotor& Motor, const FInputState& In, const FBodyState& Body, const IQuery* World = nullptr);
 		void Reset() { bInit = false; }
 
 	private:
@@ -189,10 +205,11 @@ namespace ParcoursCore
 		FVector ContactPoint[2], ContactDir[2];
 		double Reach = 0.0;
 		FVector ReachPoint[2];
+		FVector BumpPoint = FVector::ZeroVector, BumpNormal = FVector::ForwardVector, VelLag = FVector::ZeroVector;
 		double Dip = 0.0, DipVel = 0.0;
 		double Kick = 0.0, KickVel = 0.0;
 		double Speed01 = 0.0;
-		double Brace = 0.0, RollBlend = 0.0, Shock = 0.0, Pain = 0.0, Split = 0.0;
+		double Brace = 0.0, RollBlend = 0.0, BumpTime = 0.0, BumpLean = 0.0, HeadPull = 0.0, SwayF = 0.0, SwayR = 0.0, Recoil = 0.0, ArmPull[2] = {0.0, 0.0}, Shock = 0.0, Pain = 0.0, Split = 0.0;
 	};
 
 	// ---------------------------------------------------------------- Testlevel

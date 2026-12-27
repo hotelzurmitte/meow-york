@@ -39,7 +39,15 @@ Gemessen wird der Höhenunterschied zwischen Absprung und Landung.
 | 1 bis 2,5 m | tiefe Landung, Hände zum Boden | Rolle möglich |
 | ab 2,5 m | harte Landung | Rolle nötig, Schwung bleibt erhalten |
 
-Strg zählt von 0,5 s vor bis 0,1 s nach dem Aufsetzen. Harte Landung: Bild wackelt, wird grau und unscharf, kurzer RGB-Versatz, danach Humpeln (3 bis 7,5 s). Der Schaden (0 bis 100) wird berechnet, aber noch nicht von Lebenspunkten abgezogen.
+Strg zählt von 0,5 s vor bis 0,1 s nach dem Aufsetzen.
+
+**Rolle:** Bei rund 2 m geht sie schräg über die rechte Schulter (55°), ab 4 m gerader nach vorn (28°). Beide Hände stützen am Boden und drücken am Ende seitlich ab.
+
+**Harte Landung:** Die Figur sackt zusammen, fängt sich mit den Händen ab und drückt sich wieder hoch (1,8 bis 2,4 s ohne Steuerung). Bild wackelt, wird grau und unscharf, kurzer RGB-Versatz, danach Humpeln. Der Schaden (0 bis 100) wird berechnet, aber noch nicht von Lebenspunkten abgezogen.
+
+## Wände
+
+Wer schnell gegen eine Wand läuft oder springt, prallt ab: Die Hände fangen den Stoß auf, der Schwung ist weg. Nach einem Aufprall in der Luft greift die Figur erst wieder, wenn sie am Boden war oder die Leertaste neu gedrückt wird. Im schnellen Fall rutschen die Hände von der Kante (`MaxCatchFall`). Hände, Beine und Kamera gehen nicht mehr durch Wände. Zum Testen steht links hinter den Übungskästen eine 4,5 m hohe Prallwand.
 
 Zum Testen gibt es im Level die Fallstufen (1 bis 5 m). Ab den dunklen Stufen muss gerollt werden. Alle Werte stehen in `FTuning`.
 
